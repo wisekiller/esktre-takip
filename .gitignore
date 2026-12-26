@@ -68,6 +68,7 @@ Thumbs.db
 /PROJE_REHBERI.md
 /.github/workflows/
 /requirements-dev.txt
+/ruff.toml
 
 # Yerel ajan ayarları ve üretilen Graphify çıktıları
 /.agents/
