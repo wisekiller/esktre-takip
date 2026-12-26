@@ -10,27 +10,26 @@ from sqlalchemy import delete
 from sqlmodel import func, select
 
 from app.core.account_scope import current_account, feature_allowed
+from app.core.account_settings import integration_settings, mail_ready
 from app.core.config import SETTINGS
 from app.core.locking import file_lock
 from app.core.permissions import FEATURE_LABELS, Feature, disabled_features
 from app.core.system_log import JOB, event
-from app.jobs.status import JobStatus
+from app.jobs.status import ACTIVE
 from app.persistence.database import GlobalSession, account_session, engine
 from app.persistence.models import AppUser, BackgroundJob
 
 log = logging.getLogger(__name__)
-ACTIVE = tuple(
-    status.value
-    for status in (
-        JobStatus.QUEUED,
-        JobStatus.RUNNING,
-        JobStatus.CANCELLING,
-        JobStatus.DEFERRED,
-    )
-)
 MAX_PENDING = SETTINGS.job_max_pending
 FAILED_UPLOAD_RETENTION_DAYS = SETTINGS.failed_upload_retention_days
 JOB_FEATURES = {"upload": Feature.MANUAL_PDF, "mail-scan": Feature.MAIL_PDF}
+MAX_IDLE_SECONDS = 15
+_WAKE = {kind: threading.Event() for kind in JOB_FEATURES}
+
+
+def wake_workers():
+    for signal in _WAKE.values():
+        signal.set()
 
 
 class JobCancelledError(Exception):
@@ -58,6 +57,8 @@ def ensure_job_permission(kind: str) -> None:
 def _worker_can_start(kind: str) -> bool:
     feature = JOB_FEATURES.get(kind)
     account = current_account.get()
+    if kind == "mail-scan" and not mail_ready(integration_settings()):
+        return False
     if feature is None or account is None:
         return True
     with GlobalSession(engine) as db:
@@ -162,6 +163,7 @@ def create_job(kind, payload=None, *, reuse_existing=True):
         )
         db.add(job)
         db.commit()
+        _WAKE[job.kind].set()
         return job.id
 
 
@@ -197,6 +199,7 @@ def request_cancel(job_id):
             job.next_attempt = 0
             db.add(job)
             db.commit()
+            _WAKE[job.kind].set()
         return job.status
 
 
@@ -225,6 +228,7 @@ def retry_job(job_id):
         job.finished = None
         db.add(job)
         db.commit()
+        _WAKE[job.kind].set()
         return job.id
 
 
@@ -400,19 +404,25 @@ def run_one(worker, cleanup, on_terminal_error=None, *, kind):
 
 
 def start_worker(worker, cleanup, stop, on_terminal_error=None, *, kind, run_in_accounts):
+    wake = _WAKE[kind]
+
+    def run():
+        return run_one(worker, cleanup, on_terminal_error=on_terminal_error, kind=kind)
+
     def loop():
-        while not stop.is_set():
+        delay = 1
+        while True:
+            wake.clear()
+            if stop.is_set():
+                break
             try:
-
-                def run():
-                    return run_one(worker, cleanup, on_terminal_error=on_terminal_error, kind=kind)
-
                 worked = run_in_accounts(run)
             except Exception:
                 log.exception("Job dispatcher failed")
                 worked = False
-            if not worked:
-                stop.wait(1)
+            if stop.is_set():
+                break
+            delay = 1 if worked or wake.wait(delay) else min(delay * 2, MAX_IDLE_SECONDS)
 
     thread = threading.Thread(target=loop, daemon=True, name=f"durable-job-{kind}")
     thread.start()

@@ -1,11 +1,11 @@
-{% macro integration_field(label, name, icon, kind="text", help="", help_url="") %}
-<div class="col-sm-6">
+{% macro integration_field(label, name, icon, kind="text", help="", help_url="", width="col-sm-6") %}
+<div class="{{ width }}">
     <label class="form-label" for="integration-{{ name }}">{{ label }}</label>
     {% if help_url %}
     <a class="integration-help text-decoration-none" href="{{ help_url }}" target="_blank" rel="noopener noreferrer"
-       data-bs-toggle="tooltip" data-bs-placement="top" title="{{ help }}" aria-label="{{ help }} (yeni sekmede açılır)"><i class="bi bi-info-circle" aria-hidden="true"></i></a>
+       data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="{{ help }}" aria-label="{{ help }} (yeni sekmede açılır)"><i class="bi bi-info-circle" aria-hidden="true"></i></a>
     {% elif help %}
-    <button type="button" class="integration-help" data-bs-toggle="tooltip" data-bs-placement="top" title="{{ help }}" aria-label="{{ help }}"><i class="bi bi-info-circle" aria-hidden="true"></i></button>
+    <button type="button" class="integration-help" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="{{ help }}" aria-label="{{ help }}"><i class="bi bi-info-circle" aria-hidden="true"></i></button>
     {% endif %}
     <div class="field-group">
         <span class="field-icon" aria-hidden="true"><i class="bi {{ icon }}"></i></span>
@@ -17,34 +17,41 @@
 </div>
 {% endmacro %}
 
+{% macro integration_switch(key, icon, label, hint) %}
+<div class="settings-option-row mt-3">
+    <div class="settings-option-icon"><i class="bi {{ icon }}" aria-hidden="true"></i></div>
+    <div class="settings-option-copy"><strong id="{{ key }}Label">{{ label }}</strong><small id="{{ key }}Hint">{{ hint }}</small></div>
+    <div class="form-check form-switch settings-option-switch">
+        <input type="checkbox" class="form-check-input" id="{{ key }}Enabled" role="switch" aria-controls="{{ key }}Editor" aria-describedby="{{ key }}Hint">
+        <label class="visually-hidden" for="{{ key }}Enabled">{{ label }}</label>
+    </div>
+</div>
+{% endmacro %}
+
 <section class="settings-section settings-section-compact" data-settings-panel="integrations" hidden>
     <div class="settings-section-heading"><span><i class="bi bi-plug"></i></span><div><strong>Entegrasyonlar</strong><small>Bu ayarlar yalnızca hesabınıza uygulanır.</small></div></div>
     <form id="personalIntegrationsForm">
         <div class="settings-section-content">
-            {% if can_scan_mail|default(true) %}
-            <p class="settings-gmail-notice mb-3"><i class="bi bi-info-circle-fill" aria-hidden="true"></i><span>Mail taraması şu anda yalnızca <strong>Gmail hesaplarını</strong> destekliyor.</span></p>
-            {% endif %}
+            {% if is_admin %}
             <div class="row g-3">
-                {% if is_admin %}
                 {{ integration_field("Uygulama Adı", "app_name", "bi-window") }}
                 {{ integration_field("Gemini API anahtarı", "gemini_api_key", "bi-stars", "password",
                                      "Google AI Studio’da API anahtarı oluştur", "https://aistudio.google.com/apikey") }}
-                {% endif %}
-                {% if can_scan_mail|default(true) %}
-                {{ integration_field("IMAP e-posta adresi", "email_user", "bi-person") }}
-                {{ integration_field("IMAP uygulama parolası", "email_password", "bi-key", "password", "Gmail’e girişte kullandığınız parolayı girmeyin. Google hesabınızdan oluşturduğunuz uygulama parolasını kullanın.") }}
-                {{ integration_field("Mail klasörü", "mail_folder", "bi-folder", help="Gmail’de ekstrelerinizi topladığınız klasörün veya etiketin adını girin. Boş bırakmayın. Seçtiğiniz klasördeki tüm iletiler taranır.") }}
-                {% endif %}
             </div>
-            <p id="gmailAddressError" class="small text-warning mt-2 mb-0" aria-live="polite" hidden></p>
-            <div class="settings-option-row mt-3">
-                <div class="settings-option-icon"><i class="bi bi-telegram" aria-hidden="true"></i></div>
-                <div class="settings-option-copy"><strong>Telegram entegrasyonu</strong><small id="telegramHint">Bildirimleri almak ve botunuzla mesajlaşmak için Telegram hesabınızı bağlayın. Varsayılan olarak kapalıdır.</small></div>
-                <div class="form-check form-switch settings-option-switch">
-                    <input type="checkbox" class="form-check-input" id="telegramEnabled" role="switch" aria-controls="telegramEditor" aria-describedby="telegramHint">
-                    <label class="visually-hidden" for="telegramEnabled">Telegram entegrasyonu</label>
+            {% endif %}
+            {% if can_scan_mail|default(true) %}
+            {{ integration_switch("mail", "bi-envelope", "Gmail entegrasyonu", "Gmail’de seçtiğiniz klasörü tarayarak ekstrelerinizi alın.") }}
+            <fieldset id="mailEditor" class="settings-option-editor" aria-labelledby="mailLabel" hidden disabled>
+                <div class="row g-3">
+                    {{ integration_field("IMAP e-posta adresi", "email_user", "bi-person") }}
+                    {{ integration_field("IMAP uygulama parolası", "email_password", "bi-key", "password", "Gmail’e girişte kullandığınız parolayı girmeyin. Google hesabınızdan oluşturduğunuz uygulama parolasını kullanın.") }}
+                    {{ integration_field("Mail klasörü", "mail_folder", "bi-folder", help="Gmail’de ekstrelerinizi topladığınız klasörün veya etiketin adını girin. Boş bırakmayın.", width="col-12") }}
                 </div>
-            </div>
+                <p id="gmailAddressError" class="small text-warning mt-2 mb-0" aria-live="polite" hidden></p>
+                <p class="mt-2 mb-0 integration-note">Tarama seçilen klasördeki tüm iletileri kapsar. Bağlantıyı kapattığınızda bilgileriniz korunur.</p>
+            </fieldset>
+            {% endif %}
+            {{ integration_switch("telegram", "bi-telegram", "Telegram entegrasyonu", "Bildirimleri almak ve botunuzla mesajlaşmak için Telegram hesabınızı bağlayın.") }}
             <div id="telegramEditor" class="settings-option-editor" hidden>
                 <div class="row g-3">
                     {{ integration_field("Telegram sohbet kimliği", "telegram_chat_id", "bi-chat-dots") }}

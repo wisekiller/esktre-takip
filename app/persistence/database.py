@@ -5,7 +5,7 @@ from sqlalchemy import event
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 from sqlmodel import Session as GlobalSession
-from sqlmodel import create_engine
+from sqlmodel import create_engine, select
 
 from app.core.account_scope import account_uploads_dir, current_account, legacy_account_uploads_dir
 from app.core.config import PROJECT_ROOT, SETTINGS
@@ -65,6 +65,17 @@ def data_engine(bind=engine):
     if not scope or scope.legacy or bind is not engine:
         return bind
     return _account_engine(account_database_path(main_database_path(bind), scope.id))
+
+
+def account_exists(user_id):
+    user = _models.AppUser
+    with GlobalSession(engine) as db:
+        return (
+            db.exec(
+                select(user.id).where(user.id == user_id, user.deletion_pending.is_(False))
+            ).first()
+            is not None
+        )
 
 
 def main_database_path(bind):

@@ -1,9 +1,10 @@
+import { initializeModalFocus } from "./dashboard/modals.js?v=20261225-16";
 import { initializeReviewForms } from "./dashboard/review.js?v=20261225-10";
 import { initializeStatementEditor } from "./dashboard/statement_edit.js?v=20261225-10";
 import { initializeHistory } from "./dashboard/history.js?v=20261225-10";
 import { initializeLogs } from "./dashboard/logs.js?v=20261225-10";
 import { apiRequest } from "./api.js?v=20261225-10";
-import { initializeAccountSettings } from "./dashboard/account_settings.js?v=20261225-15";
+import { initializeAccountSettings } from "./dashboard/account_settings.js?v=20261225-17";
 import { setButtonLoading, showAppFeedback, showSettingsToast } from "./dashboard/feedback.js?v=20261225-10";
 import {
     ACTIVE_JOB_STORAGE_KEY,
@@ -18,7 +19,7 @@ import {
     waitForJob,
 } from "./dashboard/jobs.js?v=20261225-10";
 import { redirectWithFlash, saveScrollPosition } from "./dashboard/navigation.js?v=20261225-10";
-import { initializeSettings } from "./dashboard/settings.js?v=20261225-14";
+import { initializeSettings } from "./dashboard/settings.js?v=20261225-17";
 import {
     initializeSearch,
     paymentTooltip,
@@ -157,31 +158,7 @@ document.addEventListener("DOMContentLoaded", () => {
             activate();
         });
     });
-    const openModals = new Set();
-    document.querySelectorAll(".modal").forEach((modal, index) => {
-        const title = modal.querySelector(".modal-title");
-        if (!title) return;
-        if (!title.id) title.id = `modalTitle-${modal.id || index}`;
-        modal.setAttribute("aria-labelledby", title.id);
-        modal.addEventListener("show.bs.modal", (event) => {
-            modal._returnFocus =
-                event.relatedTarget instanceof HTMLElement ? event.relatedTarget : document.activeElement;
-        });
-        modal.addEventListener("shown.bs.modal", () => {
-            openModals.add(modal);
-            if (!modal.contains(document.activeElement)) modal.focus();
-        });
-        modal.addEventListener("hidden.bs.modal", () => {
-            openModals.delete(modal);
-            const trigger = modal._returnFocus;
-            if (!(trigger instanceof HTMLElement) || !document.contains(trigger)) return;
-            // A menu item is hidden as soon as its modal opens.
-            const target = trigger.getClientRects().length
-                ? trigger
-                : trigger.closest(".dropdown")?.querySelector('[data-bs-toggle="dropdown"]');
-            target?.focus();
-        });
-    });
+    initializeModalFocus();
     const cardStatusModal = document.getElementById("cardStatusModal");
     const cardStatusForm = document.getElementById("cardStatusForm");
     const cardClosureModeField = document.getElementById("cardClosureModeField");
@@ -238,24 +215,6 @@ document.addEventListener("DOMContentLoaded", () => {
             showSettingsToast(error.message || "Kart durumu güncellenemedi.", "danger");
             setButtonLoading(cardStatusSubmit, false);
         }
-    });
-    document.addEventListener("keydown", (event) => {
-        if (event.key !== "Tab" || event.defaultPrevented || !openModals.size) return;
-        const modal = Array.from(openModals).at(-1);
-        // Bootstrap's focus trap can be disabled for stacked settings dialogs.
-        const tabbable = Array.from(
-            modal.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex]"),
-        ).filter(
-            (element) =>
-                element.tabIndex >= 0 &&
-                !element.matches(":disabled") &&
-                element.getClientRects().length &&
-                getComputedStyle(element).visibility === "visible",
-        );
-        const active = tabbable.indexOf(document.activeElement);
-        if (active !== -1 && (event.shiftKey ? active > 0 : active < tabbable.length - 1)) return;
-        event.preventDefault();
-        (tabbable.at(event.shiftKey ? -1 : 0) || modal).focus();
     });
     initializeReviewForms();
     initializeStatementEditor();

@@ -19,6 +19,7 @@ from sqlmodel import select
 
 from app.core import account_scope as account_scope_module
 from app.core.account_scope import (
+    AccountUnavailable,
     account_scope,
     account_uploads_dir,
     current_account,
@@ -26,9 +27,11 @@ from app.core.account_scope import (
     migrate_account_directory,
 )
 from app.core.locking import file_lock
+from app.jobs.status import ACTIVE, JobStatus
 from app.persistence.archive_naming import alternatives, archive_names, name_key, upload_name
 from app.persistence.card_owners import active_card_owners
 from app.persistence.database import GlobalSession, Session
+from app.persistence.disk_usage import clear_archive_summary
 from app.persistence.models import AppUser, BackgroundJob, Statement, StatementFileOperation
 
 
@@ -60,6 +63,7 @@ def persist_uploaded_pdf(uploads_dir: str, content: bytes, original_name: str) -
     path = staging_path(uploads_dir, original_name)
     with Path(path).open("xb") as output:
         output.write(content)
+    clear_archive_summary()
     return path
 
 
@@ -210,6 +214,7 @@ def _remove_path(directory, path):
         and _MONTH.fullmatch(parent.name)
     )
     path.unlink()
+    clear_archive_summary()
     if is_period or year.name == ".incoming":
         # rmdir yalnızca boş dizinleri kaldırır. Arşiv köküne kadar çıkma.
         with contextlib.suppress(OSError):
@@ -340,6 +345,7 @@ def _copy_verified(source, destination, digest):
                 temporary.rename(destination)  # Windows, mevcut hedefi değiştirmez.
             else:
                 os.link(temporary, destination)  # POSIX rename mevcut dosyayı ezebilir.
+            clear_archive_summary()
         finally:
             temporary.unlink(missing_ok=True)
     if archive_digest(destination) != digest:
@@ -511,7 +517,7 @@ def _prepare_account_data(engine, *, strict):
         for job in session.exec(
             select(BackgroundJob).where(
                 BackgroundJob.kind == "upload",
-                BackgroundJob.status.in_(("queued", "running", "error", "retry")),
+                BackgroundJob.status.in_((*ACTIVE, JobStatus.ERROR)),
             )
         ):
             try:
@@ -538,5 +544,5 @@ def prepare_archives(engine, *, strict=True):
     with GlobalSession(engine) as db:
         users = db.exec(select(AppUser).order_by(AppUser.id)).all()
     for user in users:
-        with account_scope(user):
+        with contextlib.suppress(AccountUnavailable), account_scope(user):
             prepare_account_archive(engine, strict=strict)

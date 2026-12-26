@@ -3,12 +3,14 @@ import re
 import shutil
 import stat
 import time
+from contextlib import suppress
 from pathlib import Path
 from threading import Lock
 
 from sqlmodel import select
 
 from app.core.account_scope import (
+    AccountUnavailable,
     account_scope,
     account_uploads_dir,
     current_account,
@@ -107,7 +109,7 @@ def _account_disk_usage(engine, uploads_dir):
     root_database = engine.url.database if engine.url.drivername.startswith("sqlite") else None
     accounts = []
     for user in users:
-        with account_scope(user):
+        with suppress(AccountUnavailable), account_scope(user):
             current_dir = Path(account_uploads_dir())
             legacy_dir = legacy_account_uploads_dir()
             size, count = _archive_summary(current_dir)

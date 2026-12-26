@@ -103,12 +103,16 @@ def release_file_lock(context):
         context.__exit__(None, None, None)
 
 
+def account_lock_path(user_id):
+    return PROJECT_ROOT / SETTINGS.locks_dir / "global" / f"account-{int(user_id)}.lock"
+
+
 @contextmanager
 def account_access(user_id, *, exclusive=False):
     """Normal işlemler birlikte çalışabilir. Silme için hesabın boş olması gerekir."""
-    directory = PROJECT_ROOT / SETTINGS.locks_dir / "global"
-    directory.mkdir(parents=True, exist_ok=True)
-    with (directory / f"account-{int(user_id)}.lock").open("a+b") as handle:
+    path = account_lock_path(user_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
         if os.name == "nt":
             import msvcrt
 
@@ -130,7 +134,4 @@ def account_access(user_id, *, exclusive=False):
 
             mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
             fcntl.flock(handle, mode | fcntl.LOCK_NB)
-        # Silmeden önce okunan kullanıcı nesneleri eski arşivi yeniden oluşturamaz.
-        if not exclusive and os.fstat(handle.fileno()).st_size:
-            raise FileNotFoundError("Hesap silindi.")
-        yield handle
+        yield

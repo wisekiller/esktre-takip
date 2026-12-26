@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request
 
 from app.core.account_scope import current_account, feature_allowed
-from app.core.account_settings import gemini_service_key, integration_settings
+from app.core.account_settings import gemini_service_key, integration_settings, mail_ready
 from app.core.config import DEFAULTS
 from app.core.permissions import Feature
 from app.core.system_log import event
@@ -25,9 +25,7 @@ def feature_state(session, values=None):
     if values is None:
         values = integration_settings()
     gemini = bool(gemini_service_key())
-    mail = feature_allowed(Feature.MAIL_PDF) and bool(
-        values["email_user"].strip() and values["email_password"].strip()
-    )
+    mail = feature_allowed(Feature.MAIL_PDF) and mail_ready(values)
     telegram = telegram_is_configured(values)
     send = telegram and telegram_notifications_enabled(session)
     clocks = []

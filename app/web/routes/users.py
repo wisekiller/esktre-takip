@@ -9,25 +9,25 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func
 from sqlmodel import Session, select
 
-from app.core.account_scope import AccountScope, account_scope, current_account, feature_allowed
+from app.core.account_scope import account_scope, current_account, feature_allowed
 from app.core.account_settings import (
     SECRET_FIELDS,
     integration_settings,
+    mail_ready,
     save_integration_settings,
     shared_panel_name,
 )
 from app.core.auth import USERNAME_PATTERN, hash_password, validate_new_password
-from app.core.config import APP_USER, MIN_PASSWORD_LENGTH, SETTINGS, UPLOADS_DIR
-from app.core.locking import account_access, file_lock
+from app.core.config import APP_USER, MIN_PASSWORD_LENGTH, SETTINGS
+from app.core.locking import file_lock
 from app.core.permissions import FEATURE_DESCRIPTIONS, FEATURE_LABELS, Feature, disabled_features
 from app.integrations.telegram import ensure_telegram_webhook
+from app.persistence.account_deletion import LAST_DELETED_ID, delete_account
 from app.persistence.activity import log_application_activity
 from app.persistence.activity_events import setting_detail, summary
 from app.persistence.database import Session as AccountSession
-from app.persistence.database import engine, main_database_path
-from app.persistence.database_layout import account_removal_paths, remove_account_files
-from app.persistence.disk_usage import clear_archive_summary
-from app.persistence.models import AccountIntegration, AppSetting, AppUser, AuthSession
+from app.persistence.database import engine
+from app.persistence.models import AppSetting, AppUser, AuthSession
 from app.persistence.models.account import DeletedAccount
 from app.web.dependencies import feature_state, require_admin, require_api_login, require_csrf
 
@@ -38,7 +38,9 @@ ADMIN_INTEGRATION_FIELDS = {"app_name", "gemini_api_key"}
 def _hidden_integration_fields():
     hidden = ADMIN_INTEGRATION_FIELDS.copy() if current_account.get().role != "admin" else set()
     if not feature_allowed(Feature.MAIL_PDF):
-        hidden.update({"email_user", "email_password", "mail_folder", "mail_scan_time"})
+        hidden.update(
+            {"mail_enabled", "email_user", "email_password", "mail_folder", "mail_scan_time"}
+        )
     return hidden
 
 
@@ -86,6 +88,7 @@ def _summary(user):
         "username": user.username,
         "role": user.role,
         "active": user.active,
+        "deletion_pending": user.deletion_pending,
         "protected": user.username == APP_USER or user.id == current_account.get().id,
         "disabled_features": sorted(disabled_features(user.disabled_features)),
     }
@@ -118,18 +121,24 @@ def create_user(body: UserCreate):
             select(AppUser.id).where(func.lower(AppUser.username) == body.username.lower())
         ).first():
             raise HTTPException(409, "Bu kullanıcı adı zaten kayıtlı.")
-        if db.exec(
-            select(DeletedAccount.id).where(DeletedAccount.username == body.username.lower())
-        ).first() is not None:
+        if (
+            db.exec(
+                select(DeletedAccount.id).where(DeletedAccount.username == body.username.lower())
+            ).first()
+            is not None
+        ):
             raise HTTPException(409, "Silinen bir hesabın kullanıcı adı tekrar kullanılamaz.")
-        deleted = db.get(AppSetting, "last_deleted_user_id")
+        deleted = db.get(AppSetting, LAST_DELETED_ID)
         last_id = max(
             int(deleted.value) if deleted else 0,
             db.exec(select(func.max(AppUser.id))).one() or 0,
             db.exec(select(func.max(DeletedAccount.id))).one() or 0,
         )
         user = AppUser(
-            id=last_id + 1, username=body.username, password_hash=hash_password(body.password), role="user"
+            id=last_id + 1,
+            username=body.username,
+            password_hash=hash_password(body.password),
+            role="user",
         )
         db.add(user)
         db.commit()
@@ -139,9 +148,7 @@ def create_user(body: UserCreate):
     return result
 
 
-@router.delete(
-    "/users/{user_id}", dependencies=[Depends(require_admin), Depends(require_csrf)]
-)
+@router.delete("/users/{user_id}", dependencies=[Depends(require_admin), Depends(require_csrf)])
 def delete_user(user_id: int):
     with file_lock("auth-users"), Session(engine) as db:
         user = db.get(AppUser, user_id)
@@ -150,31 +157,18 @@ def delete_user(user_id: int):
         if _summary(user)["protected"]:
             raise HTTPException(409, "Bu yönetici hesabı silinemez.")
         username = user.username
-        scope = AccountScope(user_id, username, user.role, frozenset())
         try:
-            with account_access(user_id, exclusive=True) as lock:
-                paths = account_removal_paths(main_database_path(engine), UPLOADS_DIR, scope)
-                # Dosya silme yarıda kalırsa oturumları kapatılmış hesapla tekrar denenebilir.
-                user.active = False
-                _invalidate_sessions(db, user)
-                db.commit()
-                try:
-                    remove_account_files(*paths)
-                finally:
-                    clear_archive_summary()
-                db.exec(delete(AccountIntegration).where(AccountIntegration.user_id == user_id))
-                previous = db.get(AppSetting, "last_deleted_user_id")
-                if not previous or int(previous.value) < user_id:
-                    db.merge(AppSetting(key="last_deleted_user_id", value=str(user_id)))
-                db.delete(user)
-                db.commit()
-                lock.write(b"1")
+            delete_account(db, user)
         except BlockingIOError as exc:
             raise HTTPException(409, "Hesap kullanımda. İşlem bitince tekrar deneyin.") from exc
         except (ValueError, RuntimeError) as exc:
-            raise HTTPException(409, "Hesap yolları doğrulanamadığı için silme durduruldu.") from exc
+            raise HTTPException(
+                409, "Hesap yolları doğrulanamadığı için silme durduruldu."
+            ) from exc
         except OSError as exc:
-            raise HTTPException(409, "Dosyalar silinemedi. Hesabı kontrol edip tekrar deneyin.") from exc
+            raise HTTPException(
+                409, "Silme tamamlanamadı. Dosya erişimini kontrol edip tekrar deneyin."
+            ) from exc
     log_application_activity("user.deleted", summary(username))
     return {"message": "Kullanıcı silindi."}
 
@@ -187,6 +181,8 @@ def change_user_status(user_id: int, change: UserChange):
         user = db.get(AppUser, user_id)
         if not user:
             raise HTTPException(404, "Kullanıcı bulunamadı.")
+        if user.deletion_pending:
+            raise HTTPException(409, "Silinmekte olan hesap değiştirilemez.")
         before = _summary(user)
         role = change.role or user.role
         if (not change.active or role != "admin") and (
@@ -214,6 +210,8 @@ def change_user_permissions(user_id: int, change: UserPermissions):
         user = db.get(AppUser, user_id)
         if not user:
             raise HTTPException(404, "Kullanıcı bulunamadı.")
+        if user.deletion_pending:
+            raise HTTPException(409, "Silinmekte olan hesap değiştirilemez.")
         before = _summary(user)
         if before["protected"]:
             raise HTTPException(409, "Bu yönetici hesabının izinleri değiştirilemez.")
@@ -275,7 +273,7 @@ def _gmail_address(value):
 
 
 def _integration_value(key, value):
-    if key == "telegram_enabled":
+    if key in {"mail_enabled", "telegram_enabled"}:
         if type(value) is not bool:
             raise HTTPException(400, "Bu ayar açık veya kapalı olmalı.")
     elif not isinstance(value, str) or len(value) > 2048 or any(c in value for c in "\r\n"):
@@ -298,7 +296,9 @@ def _check_bot_owner(bot_id):
     if bot_id:
         actor_id = current_account.get().id
         with Session(engine) as db:
-            for user in db.exec(select(AppUser).where(AppUser.id != actor_id)).all():
+            for user in db.exec(
+                select(AppUser).where(AppUser.id != actor_id, AppUser.deletion_pending.is_(False))
+            ).all():
                 with account_scope(user):
                     if integration_settings()["telegram_bot_token"].partition(":")[0] == bot_id:
                         raise HTTPException(409, "Bu Telegram botu başka bir hesaba bağlı.")
@@ -319,6 +319,12 @@ def update_integrations(changes: dict):
             before["app_name"] = shared_panel_name()
         for key, value in changes.items():
             values[key] = _integration_value(key, value)
+        if (
+            {"mail_enabled", "email_user", "email_password", "mail_folder"} & changes.keys()
+            and values["mail_enabled"]
+            and not mail_ready(values)
+        ):
+            raise HTTPException(400, "Gmail adresini ve uygulama parolasını girin.")
         telegram_changed = bool(
             {"telegram_enabled", "telegram_bot_token", "telegram_chat_id"} & changes.keys()
         )

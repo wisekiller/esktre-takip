@@ -10,7 +10,7 @@ from sqlmodel import Session, func, select
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
-from app.core.account_scope import account_scope
+from app.core.account_scope import AccountUnavailable, async_account_scope
 from app.core.config import SETTINGS
 from app.core.locking import file_lock
 from app.persistence.database import engine
@@ -95,8 +95,11 @@ class AccountScopeMiddleware:
         )
         if user is None:
             return await self.app(scope, receive, send)
-        with account_scope(user):
-            return await self.app(scope, receive, send)
+        try:
+            async with async_account_scope(user):
+                return await self.app(scope, receive, send)
+        except AccountUnavailable:
+            return await JSONResponse({"detail": "Oturum sona erdi."}, 401)(scope, receive, send)
 
 
 def close_session(cookie):

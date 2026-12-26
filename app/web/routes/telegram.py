@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from sqlmodel import select
 from starlette.concurrency import run_in_threadpool
 
-from app.core.account_scope import account_scope
+from app.core.account_scope import AccountUnavailable, async_account_scope
 from app.core.config import SETTINGS, TURKEY_TIMEZONE
 from app.integrations.telegram import (
     NOTIFICATIONS_DISABLED,
@@ -309,8 +309,11 @@ async def telegram_webhook(request: Request, account_id: int | None = None):
     user = await run_in_threadpool(lookup)
     if not user or not user.active:
         raise HTTPException(status_code=403, detail="Geçersiz webhook isteği.")
-    with account_scope(user):
-        return await _receive_webhook(request)
+    try:
+        async with async_account_scope(user):
+            return await _receive_webhook(request)
+    except AccountUnavailable as exc:
+        raise HTTPException(403, "Geçersiz webhook isteği.") from exc
 
 
 def _message_text(message):

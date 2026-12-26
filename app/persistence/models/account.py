@@ -13,6 +13,7 @@ class AppUser(SQLModel, table=True):
     session_version: int = Field(default=0)
     role: str = Field(default="user")
     active: bool = Field(default=True)
+    deletion_pending: bool = Field(default=False)
     disabled_features: str = Field(default="[]")
 
 

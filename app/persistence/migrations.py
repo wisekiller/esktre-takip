@@ -61,7 +61,12 @@ def _upgrade(connection):
         if version not in applied:
             migrate(connection)
     _upgrade_bank_catalog(connection, applied)
-    for version, migrate in ((32, _migrate_32), (33, _migrate_33), (34, _migrate_34)):
+    for version, migrate in (
+        (32, _migrate_32),
+        (33, _migrate_33),
+        (34, _migrate_34),
+        (35, _migrate_35),
+    ):
         if version not in applied:
             migrate(connection)
     if connection.exec_driver_sql("PRAGMA foreign_key_check").first():
@@ -871,3 +876,10 @@ def _migrate_34(connection):
     connection.exec_driver_sql(
         "INSERT INTO schema_migration(version, applied_at) VALUES (34,CURRENT_TIMESTAMP)"
     )
+
+
+def _migrate_35(connection):
+    sql = connection.exec_driver_sql
+    if "deletion_pending" not in {row[1] for row in sql("PRAGMA table_info(appuser)")}:
+        sql("ALTER TABLE appuser ADD COLUMN deletion_pending BOOLEAN NOT NULL DEFAULT 0")
+    sql("INSERT INTO schema_migration(version, applied_at) VALUES (35,CURRENT_TIMESTAMP)")

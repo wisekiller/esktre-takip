@@ -62,10 +62,19 @@ def integration_settings():
     return _account_preferences(result)
 
 
+def mail_ready(settings):
+    return bool(
+        settings.get("mail_enabled", True)
+        and settings.get("email_user", "").strip()
+        and settings.get("email_password", "").strip()
+    )
+
+
 def _account_preferences(settings):
     if not isinstance(settings, dict):
         raise TypeError("Geçersiz hesap ayarları.")
     # Eski hesaplarda açık bir tercih yoksa mevcut bağlantıyı koru.
+    settings.setdefault("mail_enabled", mail_ready(settings))
     settings.setdefault(
         "telegram_enabled",
         bool(settings.get("telegram_bot_token") and settings.get("telegram_chat_id"))

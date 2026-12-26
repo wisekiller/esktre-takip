@@ -15,7 +15,12 @@ function initializePasswordPair(form) {
     }
     function validate() {
         const matches = password.value === repeat.value;
-        updateRule(lengthRule, !!password.value, password.value.length >= password.minLength);
+        const length = Array.from(password.value).length;
+        const valid = length >= password.minLength && length <= 1024 && !!password.value.trim();
+        updateRule(lengthRule, !!password.value, valid);
+        password.setCustomValidity(password.value && !valid
+            ? `Şifre ${password.minLength}–1024 karakter olmalı ve yalnızca boşluk içermemeli.`
+            : "");
         updateRule(matchRule, !!repeat.value, matches);
         repeat.setCustomValidity(repeat.value && !matches ? "Şifreler birbiriyle eşleşmeli." : "");
     }
@@ -26,6 +31,7 @@ function initializePasswordPair(form) {
         if (!form.reportValidity()) event.preventDefault();
     });
     form.addEventListener("reset", () => {
+        password.setCustomValidity("");
         repeat.setCustomValidity("");
         updateRule(lengthRule, false, false);
         updateRule(matchRule, false, false);

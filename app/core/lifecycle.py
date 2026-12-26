@@ -11,11 +11,17 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI
 from sqlmodel import select
 
-from app.core.account_scope import account_scope, account_uploads_dir, feature_allowed
+from app.core.account_scope import (
+    AccountUnavailable,
+    account_scope,
+    account_uploads_dir,
+    feature_allowed,
+)
 from app.core.account_settings import (
     account_clock,
     gemini_service_key,
     integration_settings,
+    mail_ready,
     migrate_panel_name,
     save_integration_settings,
 )
@@ -39,7 +45,9 @@ from app.jobs.queue import (
     RetryableJobError,
     create_job,
     start_worker,
+    wake_workers,
 )
+from app.jobs.status import ACTIVE
 from app.mail.scanner import recover_interrupted_mail_scans, run_mail_check_job
 from app.notifications.delayed import query_delayed_mail_warnings
 from app.notifications.outbox import flush_outbox
@@ -48,6 +56,7 @@ from app.notifications.reminders import (
     run_delayed_mail_notifications,
     run_due_date_notifications,
 )
+from app.persistence.account_deletion import resume_deletions
 from app.persistence.database import GlobalSession, account_session, engine, init_db
 from app.persistence.log_maintenance import scheduled_cleanup
 from app.persistence.models import (
@@ -246,10 +255,7 @@ def maintenance_tick(app: FastAPI):
                     .order_by(BackgroundJob.created.desc())
                     .limit(20)
                 ).all()
-                waiting = any(
-                    job.status in ("queued", "running", "cancelling", "deferred")
-                    for job in recent_jobs
-                )
+                waiting = any(job.status in ACTIVE for job in recent_jobs)
                 scheduled_recent = next(
                     (
                         job
@@ -271,8 +277,7 @@ def maintenance_tick(app: FastAPI):
                 and not completed
                 and not waiting
                 and not backoff
-                and mail_settings["email_user"].strip()
-                and mail_settings["email_password"].strip()
+                and mail_ready(mail_settings)
                 and gemini_service_key()
             ):
                 create_job("mail-scan", {"scan_type": "Otomatik", "schedule_key": key})
@@ -289,7 +294,7 @@ def maintenance_tick(app: FastAPI):
 
 
 def run_for_accounts(operation, *, include_inactive=False):
-    query = select(AppUser).order_by(AppUser.id)
+    query = select(AppUser).where(AppUser.deletion_pending.is_(False)).order_by(AppUser.id)
     if not include_inactive:
         query = query.where(AppUser.active.is_(True))
     with GlobalSession(engine) as db:
@@ -299,6 +304,8 @@ def run_for_accounts(operation, *, include_inactive=False):
         try:
             with account_scope(user):
                 worked = bool(operation()) or worked
+        except AccountUnavailable:
+            continue
         except Exception:
             logging.getLogger(__name__).exception("Hesap işi başarısız: %s", user.id)
     return worked
@@ -312,6 +319,7 @@ def on_startup():
 
 
 def start_background(app: FastAPI):
+    resume_deletions()
     prepare_archives(engine, strict=False)
     WORKER_STOP.clear()
     WORKER_THREADS[:] = [
@@ -384,6 +392,7 @@ def start_background(app: FastAPI):
 def on_shutdown(app: FastAPI):
     try:
         WORKER_STOP.set()
+        wake_workers()
         if scheduler.running:
             scheduler.shutdown(wait=False)
         for worker in WORKER_THREADS:

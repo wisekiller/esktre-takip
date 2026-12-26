@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from app.core.account_settings import integration_settings
+from app.core.account_settings import integration_settings, mail_ready
 from app.jobs.queue import (
     QueueFullError,
     create_job,
@@ -43,13 +43,9 @@ def retry_failed_job(
 @router.post("/fetch-mails-now")
 def fetch_mails_now(request: Request, _: PageLogin, csrf: CsrfCheck):
     ensure_job_permission("mail-scan")
+    if not mail_ready(integration_settings()):
+        raise HTTPException(409, "Ayarlar → Entegrasyonlar bölümünden Gmail’i etkinleştirin.")
     require_gemini()
-    settings = integration_settings()
-    if not settings["email_user"].strip() or not settings["email_password"].strip():
-        raise HTTPException(
-            400,
-            "Mail taraması için Ayarlar → Entegrasyonlar bölümüne Gmail adresini ve uygulama parolasını girin.",
-        )
     try:
         job_id = create_job("mail-scan", {"scan_type": "Manuel"}, reuse_existing=False)
     except QueueFullError as exc:

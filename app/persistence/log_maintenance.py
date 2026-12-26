@@ -1,9 +1,10 @@
 import logging
+from contextlib import suppress
 from datetime import datetime, timedelta
 
 from sqlmodel import select
 
-from app.core.account_scope import account_scope
+from app.core.account_scope import AccountUnavailable, account_scope
 from app.core.config import TURKEY_TIMEZONE
 from app.core.locking import file_lock
 from app.core.log_store import maintain
@@ -35,7 +36,7 @@ def _run(now):
         users = db.exec(select(AppUser)).all()
     count = 0
     for user in users:
-        with account_scope(user):
+        with suppress(AccountUnavailable), account_scope(user):
             count += purge_activity(now)
     with GlobalSession(engine) as db:
         db.merge(AppSetting(key=KEY, value=now.isoformat()))

@@ -2,7 +2,7 @@ import heapq
 import logging
 import secrets
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from datetime import UTC, datetime
 from itertools import islice
 from typing import Annotated, Literal
@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import delete, or_
 from sqlmodel import func, select
 
-from app.core.account_scope import account_scope, current_account
+from app.core.account_scope import AccountUnavailable, account_scope, current_account
 from app.core.auth import account_by_username, authenticate_user, update_password
 from app.core.config import MIN_PASSWORD_LENGTH
 from app.core.locking import file_lock
@@ -115,14 +115,14 @@ def login_submit(
                 request.session, user, remember, client_ip=ip, device=device_label(request)
             ):
                 raise HTTPException(409, "Şifre değişti. Yeniden giriş yapın.")
-        with account_scope(user):
-            write_activity_log("login.ok", "", request)
+            with account_scope(user):
+                write_activity_log("login.ok", "", request)
         clear_login_attempts(ip, user.username)
         request.session["login_arrival"] = True
         return RedirectResponse(url="/", status_code=303)
 
     if account := account_by_username(engine, username):
-        with account_scope(account):
+        with suppress(AccountUnavailable), account_scope(account):
             write_activity_log("login.failed", "", request)
     event("login_failed", logging.WARNING, operation="login", reason="auth", http_status=401)
     return templates.TemplateResponse(
@@ -232,7 +232,9 @@ def _login_rows(status, offset, limit, username):
         raise HTTPException(403, "Kullanıcı filtresi yalnızca ana yöneticiye açıktır.")
     with GlobalSession(engine) as db:
         users = (
-            db.exec(select(AppUser).order_by(AppUser.id)).all()
+            db.exec(
+                select(AppUser).where(AppUser.deletion_pending.is_(False)).order_by(AppUser.id)
+            ).all()
             if actor.role == "admin"
             else [db.get(AppUser, actor.id)]
         )
@@ -258,7 +260,10 @@ def _login_rows(status, offset, limit, username):
     with ExitStack() as stack:
         streams = []
         for user in users:
-            stack.enter_context(account_scope(user))
+            try:
+                stack.enter_context(account_scope(user))
+            except AccountUnavailable:
+                continue
             db = stack.enter_context(account_session())
             total += db.exec(
                 select(func.count()).select_from(query.order_by(None).subquery())

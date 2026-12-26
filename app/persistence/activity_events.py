@@ -140,6 +140,7 @@ SETTINGS_LABELS = {
     "due_reminder_time": "Ödeme hatırlatma saati",
     "delayed_mail_notification_time": "Geciken ekstre saati",
     "pdf_max_pages": "PDF sayfa sınırı",
+    "mail_enabled": "Gmail entegrasyonu",
     "email_user": "Mail hesabı",
     "email_password": "Mail parolası",
     "mail_folder": "Mail klasörü",

@@ -1,5 +1,6 @@
+import { configureNestedModal } from "./modals.js?v=20261225-16";
 import { element, renderPages, panelTip, disposeTips } from "./panel_controls.js?v=20261225-10";
-import { initializePasswordForm } from "./password.js?v=20261225-14";
+import { initializePasswordForm } from "./password.js?v=20261225-16";
 import { initializeSecurity } from "./security.js?v=20261225-10";
 import { initializeStatistics } from "./statistics.js?v=20261225-10";
 import { initializeBanks, bankImage } from "./banks.js?v=20261225-10";
@@ -745,6 +746,10 @@ export function initializeSettings({ closeTelegramChat, setupTooltips, loadDiskU
         openIntegrations();
         document.getElementById("telegramEnabled").focus();
     });
+    settingsModal?.addEventListener("shown.bs.modal", (event) => {
+        if (["connectMail", "menuConnectMail"].includes(event.relatedTarget?.id))
+            document.getElementById("mailEnabled")?.focus();
+    });
     applyFeatures(features);
     settingsModal?.addEventListener("show.bs.modal", (event) => {
         if (telegramChatEnabledSetting) telegramChatEnabledSetting.checked = savedTelegramChatEnabled;
@@ -768,16 +773,6 @@ export function initializeSettings({ closeTelegramChat, setupTooltips, loadDiskU
         if (tab === "integrations") openIntegrations();
         else activateSettingsTab(tab);
     });
-    const configureNestedModal = (element, zIndex, backdropZ) => {
-        element?.addEventListener("shown.bs.modal", () => {
-            element.style.zIndex = String(zIndex);
-            const backdrops = document.querySelectorAll(".modal-backdrop");
-            if (backdrops.length) backdrops[backdrops.length - 1].style.zIndex = String(backdropZ);
-        });
-        element?.addEventListener("hidden.bs.modal", () => {
-            if (document.querySelector(".modal.show")) document.body.classList.add("modal-open");
-        });
-    };
     [
         failedNotificationsModalElement,
         cardBankSettingsModalElement,

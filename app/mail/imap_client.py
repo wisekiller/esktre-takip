@@ -15,12 +15,13 @@ from pathlib import Path
 from sqlmodel import select
 
 from app.core.account_scope import account_uploads_dir
-from app.core.account_settings import integration_settings
+from app.core.account_settings import integration_settings, mail_ready
 from app.core.config import SETTINGS
 from app.core.system_log import event
 from app.integrations.pdf import _terminate, is_pdf_content
 from app.jobs.queue import JobCancelledError
 from app.persistence.database import Session, engine
+from app.persistence.disk_usage import clear_archive_summary
 from app.persistence.models import AppSetting, ProcessedMail, Statement
 from app.persistence.statement_files import (
     delete_uploaded_file,
@@ -324,6 +325,7 @@ class _MailScan:
             try:
                 with Path(path).open("xb") as output:
                     output.write(payload)
+                clear_archive_summary()
             except OSError:
                 self.remove_staging_file(path)
                 raise
@@ -351,6 +353,7 @@ class _MailScan:
                 total=self.total_mails,
             )
             html_to_pdf(mail_body, path, self.cancel_event, plain_text=plain_text)
+            clear_archive_summary()
             if Path(path).stat().st_size > MAX_ATTACHMENT_SIZE:
                 raise PermanentMailError(
                     f"Üretilen PDF {SETTINGS.max_attachment_mb} MB sınırını aşıyor."
@@ -451,13 +454,13 @@ def fetch_and_process_emails(
     process_pdf_callback, uploads_dir, cancel_event=None, progress_callback=None, *, automatic=False
 ):
     settings = integration_settings()
+    if not mail_ready(settings):
+        raise PermanentMailError("Gmail entegrasyonu kapalı veya eksik.")
     email_user, email_pass = (
         settings["email_user"].strip(),
         settings["email_password"].replace(" ", "").strip(),
     )
     folder_name = settings["mail_folder"]
-    if not email_user or not email_pass:
-        raise PermanentMailError("Gmail adresi veya uygulama parolası tanımlı değil.")
     scan = _MailScan(process_pdf_callback, uploads_dir, cancel_event, progress_callback, automatic)
     mail = None
     try:

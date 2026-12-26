@@ -9,3 +9,6 @@ class JobStatus(StrEnum):
     DONE = "done"
     CANCELLED = "cancelled"
     ERROR = "error"
+
+
+ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.CANCELLING, JobStatus.DEFERRED)
